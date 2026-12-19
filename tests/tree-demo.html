@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Drop — tree demo</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #050505; color: #EDEDE8; font: 14px/1.4 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  body { max-width: 390px; margin: 0 auto; padding: 12px 0 40px; }
+  #stage { width: 100%; aspect-ratio: 390 / 440; position: relative; }
+  #stage.tall { aspect-ratio: 4 / 5; }
+  #stage.square { aspect-ratio: 1 / 1; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .panel { padding: 8px 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+  button { appearance: none; border: 1px solid #2a2a2a; background: #111; color: #EDEDE8; border-radius: 10px; padding: 8px 12px; font: inherit; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  button:active { background: #1c1c1c; }
+  input[type=range] { width: 100%; accent-color: #3DFFA2; }
+  label { display: flex; gap: 6px; align-items: center; }
+  .num { font-variant-numeric: tabular-nums; color: #3DFFA2; min-width: 4ch; }
+  small { color: #777; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div class="panel">
+  <div class="row"><span>growth</span><span class="num" id="gv">0.000</span><small id="fps"></small></div>
+  <input id="g" type="range" min="0" max="1" step="0.001" value="0">
+  <div class="row" id="presets"></div>
+  <div class="row">
+    <button id="pulse">pulse()</button>
+    <button id="shatter">shatter() then setGrowth(0)</button>
+    <button id="hold">hold (press 3s)</button>
+  </div>
+  <div class="row">
+    <button id="seed">new seed</button>
+    <button id="run">stop()</button>
+    <button id="shape">aspect</button>
+    <label><input id="rm" type="checkbox"> reduced motion</label>
+  </div>
+  <small id="info"></small>
+</div>
+<script type="module">
+import { createTree } from '../js/tree.js';
+
+const qs = new URLSearchParams(location.search);
+const canvas = document.getElementById('c');
+const stage = document.getElementById('stage');
+if (qs.get('shape')) stage.className = qs.get('shape');
+let seed = qs.get('seed') || 'drop-demo';
+let tree;
+const gEl = document.getElementById('g'), gv = document.getElementById('gv');
+
+function make() {
+  if (tree) tree.destroy();
+  tree = createTree(canvas, { seed, reducedMotion: document.getElementById('rm').checked ? true : null });
+  tree.setGrowth(Number(qs.get('g') || gEl.value), { animate: false });
+  window.tree = tree;
+  const s = tree.stats;
+  document.getElementById('info').textContent = `seed "${seed}" · ${s.branches} branches · ${s.leaves} leaves · dpr ${s.dpr}`;
+}
+make();
+if (qs.get('g')) gEl.value = qs.get('g');
+
+gEl.addEventListener('input', () => tree.setGrowth(Number(gEl.value), { animate: false }));
+const presets = document.getElementById('presets');
+for (const v of [0, 0.03, 0.1, 0.25, 0.5, 0.75, 1]) {
+  const b = document.createElement('button');
+  b.textContent = String(v);
+  b.addEventListener('click', () => { gEl.value = v; tree.setGrowth(v); });
+  presets.appendChild(b);
+}
+document.getElementById('pulse').addEventListener('click', () => tree.pulse());
+document.getElementById('shatter').addEventListener('click', async () => {
+  await tree.shatter();
+  gEl.value = 0;
+  tree.setGrowth(0);
+});
+
+// hold-to-relapse simulation
+const holdBtn = document.getElementById('hold');
+let holdStart = 0, holdRaf = 0;
+function holdTick() {
+  const p = Math.min(1, (performance.now() - holdStart) / 3000);
+  tree.setHoldProgress(p);
+  if (p >= 1) { endHold(true); return; }
+  holdRaf = requestAnimationFrame(holdTick);
+}
+async function endHold(done) {
+  cancelAnimationFrame(holdRaf); holdRaf = 0;
+  if (done) { await tree.shatter(); tree.setHoldProgress(0); gEl.value = 0; tree.setGrowth(0); }
+  else tree.setHoldProgress(0);
+}
+holdBtn.addEventListener('pointerdown', (e) => { holdBtn.setPointerCapture(e.pointerId); holdStart = performance.now(); holdTick(); });
+holdBtn.addEventListener('pointerup', () => { if (holdRaf) endHold(false); });
+holdBtn.addEventListener('pointercancel', () => { if (holdRaf) endHold(false); });
+
+document.getElementById('seed').addEventListener('click', () => { seed = Math.random().toString(36).slice(2, 8); const g = tree.targetGrowth; make(); tree.setGrowth(g, { animate: false }); });
+const runBtn = document.getElementById('run');
+runBtn.addEventListener('click', () => { if (tree.isRunning) { tree.stop(); runBtn.textContent = 'start()'; } else { tree.start(); runBtn.textContent = 'stop()'; } });
+const shapes = ['', 'tall', 'square'];
+document.getElementById('shape').addEventListener('click', () => { stage.className = shapes[(shapes.indexOf(stage.className) + 1) % 3]; });
+document.getElementById('rm').addEventListener('change', (e) => tree.setReducedMotion(e.target.checked ? true : null));
+
+// readout + fps
+let frames = 0, last = performance.now();
+(function loop(now) {
+  frames++;
+  if (now - last >= 1000) { document.getElementById('fps').textContent = `${frames} fps`; frames = 0; last = now; }
+  gv.textContent = tree.growth.toFixed(3);
+  requestAnimationFrame(loop);
+})(performance.now());
+</script>
+</body>
+</html>
